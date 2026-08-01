@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""PSA10 Radar — 日文宝可梦 PSA10 卡牌低估扫描器
+
+pipeline:  crawl-pops  →  crawl-prices  →  report
+"""
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from psa10radar import db, gemrate, snkrdunk, recommend, report  # noqa: E402
+
+ROOT = Path(__file__).parent
+DB = ROOT / "data" / "psa10.sqlite"
+
+
+def years_arg(s):
+    if "-" in s:
+        a, b = s.split("-")
+        return list(range(int(a), int(b) + 1))
+    return [int(x) for x in s.split(",")]
+
+
+def cmd_crawl_pops(args):
+    async def run():
+        async with gemrate.GemRate() as g:
+            conn = db.connect(DB)
+            for year in args.years:
+                sets = await g.sets_for_year(year)
+                print(f"[{year}] {len(sets)} Pokemon Japanese sets")
+                for s in sets:
+                    if args.require_code and not s["code"]:
+                        continue
+                    sid = db.upsert_set(conn, s["year"], s["name"], s["code"],
+                                        s["total_graded"], s["total_gems"])
+                    cards = await g.cards_for_set(s["year"], s["name"])
+                    for c in cards:
+                        db.upsert_card(conn, sid, c["number"], c["name"], c["parallel"],
+                                       c["pop10"], c["pop9"], c["pop_total"])
+                    conn.commit()
+                    print(f"  {s['code'] or '??':>6}  {s['name'][:60]:60}  {len(cards)} cards")
+    asyncio.run(run())
+
+
+def cmd_crawl_prices(args):
+    conn = db.connect(DB)
+    rows = conn.execute("""
+        SELECT c.id, c.number, c.name, c.parallel, c.pop10, s.code
+        FROM cards c JOIN sets s ON s.id = c.set_id
+        WHERE s.code IS NOT NULL AND c.pop10 >= ?
+          AND c.id NOT IN (SELECT card_id FROM prices WHERE fetched_at > datetime('now', ?))
+        ORDER BY c.pop10 DESC LIMIT ?""",
+        (args.min_pop, f"-{args.refresh_days} days", args.limit)).fetchall()
+    print(f"fetching PSA10 quotes for {len(rows)} cards (min_pop={args.min_pop})")
+    hit = 0
+    for i, r in enumerate(rows, 1):
+        q = snkrdunk.psa10_quote(r["code"], r["number"], r["parallel"])
+        if q:
+            db.insert_price(conn, r["id"], q["min_ask"], q["median_ask"],
+                            q["n_listings"], q["sample_title"], q["sample_link"])
+            hit += 1
+            print(f"  [{i}/{len(rows)}] {r['code']} {r['number']:>7} pop10={r['pop10']:<6} "
+                  f"¥{q['min_ask']:,} ({q['n_listings']} asks)  {r['name'][:24]}")
+        else:
+            db.insert_price(conn, r["id"], None, None, 0, None, None)
+            print(f"  [{i}/{len(rows)}] {r['code']} {r['number']:>7} pop10={r['pop10']:<6} no listing")
+    print(f"done: {hit}/{len(rows)} cards have live PSA10 asks")
+
+
+def cmd_report(args):
+    conn = db.connect(DB)
+    rows = [dict(r) for r in db.latest_prices(conn) if r["min_ask"]]
+    scored, models = recommend.score(rows, min_pop10=args.min_pop,
+                                     min_price=args.min_price, min_listings=args.min_listings)
+    out = ROOT / "reports" / f"psa10-radar-{__import__('datetime').date.today()}.html"
+    out.write_text(report.render(scored, models, top_n=args.top, min_ratio=args.min_ratio),
+                   encoding="utf-8")
+    for m in models:
+        state = (f"log(p)={m.a:.2f}{m.b:+.3f}·log(pop10){m.c:+.3f}·log(total) R²={m.r2:.2f}"
+                 if m.used else f"skipped ({m.reason})")
+        print(f"  tier {m.tier:30} n={m.n:<4} {state}")
+    for s in scored[:args.top_stdout]:
+        r = s.row
+        print(f"  ×{s.ratio:4.1f}  {r['set_code'] or '?':>6} {r['number']:>7} {s.tier[:12]:12} "
+              f"pop10={r['pop10']:<7,} ¥{r['min_ask']:>9,} (期望 ¥{s.expected:>9,.0f})  {r['name'][:24]}")
+    print(f"report: {out}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("crawl-pops", help="爬取 GemRate 的 PSA 存世量（按年份）")
+    p.add_argument("--years", type=years_arg, required=True, help="如 2022-2025 或 2023,2024")
+    p.add_argument("--require-code", action="store_true", default=True)
+    p.set_defaults(func=cmd_crawl_pops)
+
+    p = sub.add_parser("crawl-prices", help="抓取 SNKRDUNK 当前 PSA10 在售价")
+    p.add_argument("--min-pop", type=int, default=50, help="只查 PSA10 存世 ≥ N 的卡")
+    p.add_argument("--limit", type=int, default=500)
+    p.add_argument("--refresh-days", type=int, default=3, help="N 天内查过的卡跳过")
+    p.set_defaults(func=cmd_crawl_prices)
+
+    p = sub.add_parser("report", help="估值排名并生成 HTML 报告")
+    p.add_argument("--min-pop", type=int, default=50)
+    p.add_argument("--min-price", type=int, default=1500)
+    p.add_argument("--min-listings", type=int, default=2)
+    p.add_argument("--min-ratio", type=float, default=1.0)
+    p.add_argument("--top", type=int, default=150)
+    p.add_argument("--top-stdout", type=int, default=15)
+    p.set_defaults(func=cmd_report)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

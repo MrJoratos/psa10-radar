@@ -1,0 +1,4 @@
+data/*.sqlite
+reports/*.html
+__pycache__/
+*.pyc
