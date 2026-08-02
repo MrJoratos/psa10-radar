@@ -4,13 +4,16 @@ Naive "price vs PSA10 pop" fails for modern chase cards: population is
 endogenous (popular cards get graded MORE and cost more), so supply and demand
 are entangled and the fitted slope collapses to ~0.
 
-We disentangle them with three factors, all from data we already crawl:
+We disentangle them with four factors, all from data we already crawl:
 
     log(price) = a + b*log(pop10) + c*log(pop_total) + d*log(1 + age_years)
+                   + e*log(1 + char_pop)
 
-`pop_total` (all submissions) proxies collector attention/demand; `pop10`
-given that attention proxies true gem supply; `age` absorbs era effects
-(newer sets carry a hype premium per unit of population). Empirically on the
+`pop_total` (all submissions) proxies attention on the card; `char_pop` — the
+character's aggregate submissions across ALL its cards in the database (own
+card excluded) — proxies Pokemon/trainer popularity as revealed by the same
+market (Pikachu 843k vs a filler mon's hundreds); `pop10` given attention
+proxies true gem supply; `age` absorbs era effects. Empirically on the
 2022-2025 JP sample this yields theory-consistent signs (b<0, c>0) with R²
 0.23-0.55 on the tiers that matter.
 
@@ -20,9 +23,33 @@ recommendations — commodity tiers priced at the grading-cost floor would only
 emit noise. Screening tool, not a return predictor.
 """
 import math
+import re
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
+
+_SUFFIX = re.compile(r"\s+(EX|ex|V|VMAX|VSTAR|GX)$")
+
+
+def char_key(name: str) -> str:
+    """Normalize a card name to its character (strip mechanic suffixes)."""
+    n = name
+    while True:
+        m = _SUFFIX.search(n)
+        if not m:
+            break
+        n = n[:m.start()]
+    return n.strip().lower()
+
+
+def char_popularity(all_cards) -> dict[str, int]:
+    """Character -> aggregate submissions across all their cards (market
+    revealed preference; no external poll data needed)."""
+    agg = defaultdict(int)
+    for r in all_cards:
+        if r.get("name") and r.get("pop_total"):
+            agg[char_key(r["name"])] += r["pop_total"]
+    return agg
 
 MIN_TIER_N = 30
 MIN_R2 = 0.15
@@ -42,7 +69,7 @@ class Scored:
 class TierModel:
     tier: str
     n: int
-    beta: tuple          # (a, b_pop10, c_total, d_age)
+    beta: tuple          # (a, b_pop10, c_total, d_age, e_charpop)
     r2: float
     used: bool
     reason: str = ""
@@ -72,9 +99,10 @@ def _ols(X, y):
     return beta, 1 - ssr / sst
 
 
-def _features(r):
+def _features(r, char_pop):
+    own = char_pop.get(char_key(r["name"]), 0) - (r["pop_total"] or 0)
     return (math.log(r["pop10"]), math.log(r["pop_total"]),
-            math.log(1 + THIS_YEAR - r["year"]))
+            math.log(1 + THIS_YEAR - r["year"]), math.log(1 + max(own, 0)))
 
 
 def _fit_trimmed(X, y):
@@ -131,6 +159,7 @@ def score(rows, min_pop10=100, min_price=1000, min_listings=2, max_pop10=None,
     cards below their tier's data-driven pop10 percentile are ranked. High-
     rarity restriction matters: a common with low PSA10 pop is merely
     ungraded (endless raw supply), not scarce."""
+    char_pop = char_popularity(all_cards or rows)
     cutoffs = {}
     if scarce:
         scarce_tiers = scarce_tiers or HIGH_RARITY_TIERS
@@ -145,13 +174,14 @@ def score(rows, min_pop10=100, min_price=1000, min_listings=2, max_pop10=None,
 
     models, scored, unmodeled = [], [], []
     for tier, trows in sorted(tiers.items(), key=lambda kv: -len(kv[1])):
-        X = [_features(r) for r in trows]
+        X = [_features(r, char_pop) for r in trows]
         y = [math.log(r["min_ask"]) for r in trows]
         def collect_unmodeled():
             if not scarce or tier not in cutoffs:
                 return
             for r in trows:
                 if r["pop10"] <= cutoffs[tier]:
+                    r["char_pop"] = char_pop.get(char_key(r["name"]), 0)
                     unmodeled.append((tier, r))
         if len(X) < MIN_TIER_N:
             models.append(TierModel(tier, len(X), (), 0, False, f"n<{MIN_TIER_N}"))
@@ -175,6 +205,7 @@ def score(rows, min_pop10=100, min_price=1000, min_listings=2, max_pop10=None,
             if scarce and (tier not in cutoffs or r["pop10"] > cutoffs[tier]):
                 continue
             expected = math.exp(beta[0] + sum(b * x for b, x in zip(beta[1:], xi)))
+            r["char_pop"] = char_pop.get(char_key(r["name"]), 0)
             scored.append(Scored(row=r, tier=tier, expected=expected,
                                  ratio=expected / r["min_ask"]))
 

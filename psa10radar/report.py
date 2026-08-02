@@ -48,13 +48,14 @@ def _unmodeled_table(unmodeled):
             f"<td>{html.escape(r['set_name'].replace('Pokemon Japanese ', ''))}</td>"
             f"<td class='num' data-v='{r['pop10']}'>{r['pop10']:,}</td>"
             f"<td class='num' data-v='{gem:.3f}'>{gem:.0%}{' 💎' if gem <= 0.25 else ''}</td>"
+            f"<td class='num' data-v='{r.get('char_pop', 0)}'>{(r.get('char_pop', 0)/1000):.0f}k</td>"
             f"<td class='num' data-v='{r['min_ask']}'>¥{r['min_ask']:,}</td>"
             f"<td class='num'>{r['n_listings']}</td><td>{link}</td></tr>")
     return ("<h2 style='font-size:1.15rem;margin-top:2rem'>📋 SR / UR / 色违等档：稀缺低价清单（无模型，按价格升序）</h2>"
             "<div class='sub'>这些高罕档位的价格与存世量拟合度不足（多贴近评级成本地板价），不给模型期望价，"
             "只列出稀缺池内的低价卡与金标率，供人工判断。</div>"
             "<table><thead><tr><th class='num'>#</th><th>卡牌</th><th>档位</th><th>系列</th>"
-            "<th class='num'>PSA10 存世</th><th class='num'>金标率</th><th class='num'>当前最低价</th>"
+            "<th class='num'>PSA10 存世</th><th class='num'>金标率</th><th class='num'>角色人气</th><th class='num'>当前最低价</th>"
             "<th class='num'>在售数</th><th>链接</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
 
 
@@ -67,6 +68,8 @@ def render(scored, models, top_n=100, min_ratio=1.0, scarce=False, cutoffs=None,
         link = f"<a href='{html.escape(r['sample_link'] or '#')}' target='_blank' rel='noopener'>listing</a>"
         gem_rate = r["pop10"] / r["pop_total"] if r["pop_total"] else 1.0
         gem_cell = f"{gem_rate:.0%}" + (" 💎" if gem_rate <= 0.25 else "")
+        cp = r.get("char_pop", 0)
+        cp_cell = f"{cp/1000:.0f}k" if cp >= 1000 else str(cp)
         rows_html.append(
             f"<tr><td class='num'>{i}</td><td>{card}</td>"
             f"<td>{html.escape(s.tier)}</td>"
@@ -74,6 +77,7 @@ def render(scored, models, top_n=100, min_ratio=1.0, scarce=False, cutoffs=None,
             f"<td class='num' data-v='{r['pop10']}'>{r['pop10']:,}</td>"
             f"<td class='num' data-v='{r['pop_total']}'>{r['pop_total']:,}</td>"
             f"<td class='num' data-v='{gem_rate:.3f}'>{gem_cell}</td>"
+            f"<td class='num' data-v='{cp}'>{cp_cell}</td>"
             f"<td class='num' data-v='{r['min_ask']}'>¥{r['min_ask']:,}</td>"
             f"<td class='num' data-v='{s.expected:.0f}'>¥{s.expected:,.0f}</td>"
             f"<td class='num {ratio_cls}' data-v='{s.ratio:.3f}'>×{s.ratio:.2f}</td>"
@@ -82,7 +86,7 @@ def render(scored, models, top_n=100, min_ratio=1.0, scarce=False, cutoffs=None,
 
     model_lines = []
     for m in models:
-        state = (f"log(price) = {m.beta[0]:.2f} {m.beta[1]:+.3f}·log(pop10) {m.beta[2]:+.3f}·log(popTotal) {m.beta[3]:+.3f}·log(age), R²={m.r2:.2f}"
+        state = (f"log(price) = {m.beta[0]:.2f} {m.beta[1]:+.3f}·log(pop10) {m.beta[2]:+.3f}·log(popTotal) {m.beta[3]:+.3f}·log(age) {m.beta[4]:+.3f}·log(charPop), R²={m.r2:.2f}"
                  if m.used else f"未启用（{m.reason}）")
         model_lines.append(f"<li><b>{html.escape(m.tier)}</b> (n={m.n}): {state}</li>")
 
@@ -97,13 +101,13 @@ def render(scored, models, top_n=100, min_ratio=1.0, scarce=False, cutoffs=None,
    '）；💎 = 金标率 ≤ 25%') if scarce else ''}</div>
 <table><thead><tr>
 <th class="num" data-k>#</th><th data-k>卡牌</th><th data-k>稀有度档</th><th data-k>系列</th>
-<th class="num" data-k>PSA10 存世</th><th class="num" data-k>总送评</th><th class="num" data-k>金标率</th><th class="num" data-k>当前最低价</th>
+<th class="num" data-k>PSA10 存世</th><th class="num" data-k>总送评</th><th class="num" data-k>金标率</th><th class="num" data-k>角色人气</th><th class="num" data-k>当前最低价</th>
 <th class="num" data-k>模型期望价</th><th class="num" data-k>低估倍数</th>
 <th class="num" data-k>在售数</th><th>链接</th>
 </tr></thead><tbody>{''.join(rows_html)}</tbody></table>
 {_unmodeled_table(unmodeled)}
 <div class="note">
-<p>低估倍数 = 模型期望价 ÷ 当前最低在售价。模型用总送评量代理需求热度、PSA10 枚数代理金标供给，
+<p>低估倍数 = 模型期望价 ÷ 当前最低在售价。模型用总送评量代理卡牌热度、角色全卡聚合送评量代理宝可梦/训练家人气、PSA10 枚数代理金标供给，
 按稀有度档分别拟合（含发行年龄因子），仅在模型有解释力（R² 达标、供给系数为负）的档位输出推荐：</p>
 <ul>{''.join(model_lines)}</ul>
 <p>价格低也可能有模型看不到的原因，榜单是<b>人工判断的候选清单</b>，不构成收益预测。

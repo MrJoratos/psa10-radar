@@ -76,7 +76,7 @@ def cmd_report(args):
     conn = db.connect(DB)
     rows = [dict(r) for r in db.latest_prices(conn) if r["min_ask"]]
     all_cards = [dict(r) for r in conn.execute(
-        "SELECT c.parallel, c.pop10, s.code AS set_code FROM cards c JOIN sets s ON s.id=c.set_id WHERE s.code IS NOT NULL")]
+        "SELECT c.parallel, c.pop10, c.name, c.pop_total, s.code AS set_code FROM cards c JOIN sets s ON s.id=c.set_id WHERE s.code IS NOT NULL")]
     tiers = [t.strip() for t in args.tiers.split(",")] if args.tiers else None
     min_pop = args.min_pop if args.min_pop is not None else (10 if args.scarce else 50)
     scored, models, cutoffs, unmodeled = recommend.score(
@@ -94,7 +94,7 @@ def cmd_report(args):
                                  unmodeled=unmodeled),
                    encoding="utf-8")
     for m in models:
-        state = (f"log(p)={m.beta[0]:.2f}{m.beta[1]:+.3f}·log(pop10){m.beta[2]:+.3f}·log(total){m.beta[3]:+.3f}·log(age) R²={m.r2:.2f}"
+        state = (f"log(p)={m.beta[0]:.2f}{m.beta[1]:+.3f}·log(pop10){m.beta[2]:+.3f}·log(total){m.beta[3]:+.3f}·log(age){m.beta[4]:+.3f}·log(人气) R²={m.r2:.2f}"
                  if m.used else f"skipped ({m.reason})")
         print(f"  tier {m.tier:30} n={m.n:<4} {state}")
     for s in scored[:args.top_stdout]:
