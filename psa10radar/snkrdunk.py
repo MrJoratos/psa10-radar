@@ -79,7 +79,14 @@ def psa10_quote(set_code: str, number: str, parallel: str = "Base") -> dict | No
     products = (data.get("search") or {}).get("products") or []
 
     code_re = re.compile(re.escape(set_code), re.I)
-    num_re = re.compile(rf"\b0*{re.escape(num.lstrip('0') or '0')}\s*/")
+    bare = re.escape(num.lstrip("0") or "0")
+    if set_code.endswith("-P"):
+        # promo titles read "[S-P 208]" (code then number, no slash); also
+        # accept the printed "208/S-P" form
+        num_re = re.compile(
+            rf"{re.escape(set_code)}\s+0*{bare}\b|\b0*{bare}\s*/\s*{re.escape(set_code)}", re.I)
+    else:
+        num_re = re.compile(rf"\b0*{bare}\s*/")
     asks, sample = [], None
     for p in products:
         if p.get("condition") != "PSA10":

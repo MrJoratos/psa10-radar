@@ -91,20 +91,33 @@ def _fit_trimmed(X, y):
     return fit
 
 
-HIGH_RARITY_TIERS = ["Special Art Rare", "Super Rare", "Ultra Rare", "Ssr", "S", "Art Rare"]
+HIGH_RARITY_TIERS = ["Special Art Rare", "Super Rare", "Ultra Rare", "Ssr", "S", "Art Rare", "Promo"]
 
 
-def scarce_cutoffs(all_cards, tiers, percentile=25):
+def tier_of(r):
+    """Promo sets (code *-P) form their own scarcity cohort regardless of the
+    campaign-name 'parallel' values GemRate assigns them — promos are
+    distribution-limited by nature and belong in the scarce universe."""
+    if (r.get("set_code") or "").endswith("-P"):
+        return "Promo"
+    return r.get("parallel") or "Base"
+
+
+def scarce_cutoffs(all_cards, tiers, percentile=25, floor=10):
     """Data-driven per-tier scarcity thresholds: a card is scarce iff its
     pop10 is below the tier's Pn computed over the FULL card database
     (not just priced cards, avoiding selection bias). Tier distributions
     differ by an order of magnitude (e.g. SAR P25≈770 vs UR P25≈54), so a
     single hand-picked number would be meaningless."""
     from collections import defaultdict
+    # quantiles are computed over the sub-distribution above the liquidity
+    # floor: promo pops are tiny (pool P25=3), and a cutoff below tradeable
+    # population would select only untouchable cards
     pops = defaultdict(list)
     for r in all_cards:
-        if r["parallel"] in tiers and r["pop10"] > 0:
-            pops[r["parallel"]].append(r["pop10"])
+        t = tier_of(r)
+        if t in tiers and r["pop10"] >= floor:
+            pops[t].append(r["pop10"])
     out = {}
     for t, xs in pops.items():
         if len(xs) >= 20:
@@ -121,13 +134,14 @@ def score(rows, min_pop10=100, min_price=1000, min_listings=2, max_pop10=None,
     cutoffs = {}
     if scarce:
         scarce_tiers = scarce_tiers or HIGH_RARITY_TIERS
-        cutoffs = scarce_cutoffs(all_cards or rows, scarce_tiers, scarce_percentile)
+        cutoffs = scarce_cutoffs(all_cards or rows, scarce_tiers, scarce_percentile,
+                                 floor=min_pop10)
     usable = [dict(r) for r in rows
               if r["pop10"] >= min_pop10 and r["pop_total"]
               and (r["min_ask"] or 0) >= min_price and r["n_listings"] >= min_listings]
     tiers = defaultdict(list)
     for r in usable:
-        tiers[r["parallel"] or "Base"].append(r)
+        tiers[tier_of(r)].append(r)
 
     models, scored, unmodeled = [], [], []
     for tier, trows in sorted(tiers.items(), key=lambda kv: -len(kv[1])):

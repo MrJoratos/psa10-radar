@@ -22,10 +22,11 @@ PROMO_RE = re.compile(r"Pokemon Japanese ([A-Za-z0-9-]{1,8}) Promo")
 
 
 def set_code(name: str) -> str | None:
-    m = CODE_RE.search(name)
-    if m:
-        return m.group(1).upper()
     m = PROMO_RE.search(name)
+    if m:
+        code = m.group(1).upper()
+        return code if code.endswith("-P") else code + "-P"
+    m = CODE_RE.search(name)
     if m:
         return m.group(1).upper()
     return None

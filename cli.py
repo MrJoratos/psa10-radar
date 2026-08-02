@@ -76,7 +76,7 @@ def cmd_report(args):
     conn = db.connect(DB)
     rows = [dict(r) for r in db.latest_prices(conn) if r["min_ask"]]
     all_cards = [dict(r) for r in conn.execute(
-        "SELECT c.parallel, c.pop10 FROM cards c JOIN sets s ON s.id=c.set_id WHERE s.code IS NOT NULL")]
+        "SELECT c.parallel, c.pop10, s.code AS set_code FROM cards c JOIN sets s ON s.id=c.set_id WHERE s.code IS NOT NULL")]
     tiers = [t.strip() for t in args.tiers.split(",")] if args.tiers else None
     min_pop = args.min_pop if args.min_pop is not None else (10 if args.scarce else 50)
     scored, models, cutoffs, unmodeled = recommend.score(

@@ -50,6 +50,8 @@ Prices are cached in SQLite (`data/psa10.sqlite`); re-runs skip cards fetched wi
 
 **This is a screening tool, not a return predictor.** Population measures *supply* only; a low price can be justified by weak demand (minor character, unpopular set). Treat the ranking as a candidate list for human judgment.
 
+- **Promo cards** (`*-P` sets) form their own scarcity cohort: they are distribution-limited by nature (event/campaign/tournament prizes). Promo listing titles use the slash-less `[S-P 208]` format, matched separately; promo pricing is idiosyncratic, so they appear in the transparent no-model list rather than getting fake model expectations.
+
 ## Politeness & scope
 
 - Both crawlers rate-limit themselves (2.5 s/page on GemRate, 1.5 s/request on SNKRDUNK) and cache aggressively.
