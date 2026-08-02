@@ -91,7 +91,7 @@ def _fit_trimmed(X, y):
     return fit
 
 
-HIGH_RARITY_TIERS = ["Special Art Rare", "Super Rare", "Ultra Rare", "Ssr", "S", "Art Rare", "Promo"]
+HIGH_RARITY_TIERS = ["Special Art Rare", "Super Rare", "Ultra Rare", "Ssr", "S", "Promo"]
 
 
 def tier_of(r):

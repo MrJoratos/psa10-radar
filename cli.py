@@ -125,7 +125,7 @@ def main():
                    help="稀缺模式：只列高罕档位中 pop10 低于该档数据分位数的卡")
     p.add_argument("--scarce-pct", type=int, default=25, help="稀缺分位数（默认 P25）")
     p.add_argument("--tiers", type=str, default=None,
-                   help='逗号分隔的高罕档位（默认 "Special Art Rare,Super Rare,Ultra Rare,Ssr,S,Art Rare"）')
+                   help='逗号分隔的高罕档位（默认 "Special Art Rare,Super Rare,Ultra Rare,Ssr,S,Promo"（可自行加 Art Rare））')
     p.add_argument("--max-pop", type=int, default=None,
                    help="手动上限（一般用 --scarce 的数据驱动阈值即可）")
     p.add_argument("--min-pop", type=int, default=None, help="默认 50；--scarce 时默认 10")
