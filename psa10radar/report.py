@@ -34,19 +34,46 @@ document.querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click
 """
 
 
-def render(scored, models, top_n=100, min_ratio=1.0) -> str:
+def _unmodeled_table(unmodeled):
+    if not unmodeled:
+        return ""
+    rows = []
+    for i, (tier, r) in enumerate(unmodeled[:80], 1):
+        gem = r["pop10"] / r["pop_total"] if r["pop_total"] else 1.0
+        link = f"<a href='{html.escape(r['sample_link'] or '#')}' target='_blank' rel='noopener'>listing</a>"
+        rows.append(
+            f"<tr><td class='num'>{i}</td>"
+            f"<td>{html.escape(r['name'])} <span class='pill'>{html.escape(r['set_code'] or '?')} {html.escape(r['number'])}</span></td>"
+            f"<td>{html.escape(tier)}</td>"
+            f"<td>{html.escape(r['set_name'].replace('Pokemon Japanese ', ''))}</td>"
+            f"<td class='num' data-v='{r['pop10']}'>{r['pop10']:,}</td>"
+            f"<td class='num' data-v='{gem:.3f}'>{gem:.0%}{' 💎' if gem <= 0.25 else ''}</td>"
+            f"<td class='num' data-v='{r['min_ask']}'>¥{r['min_ask']:,}</td>"
+            f"<td class='num'>{r['n_listings']}</td><td>{link}</td></tr>")
+    return ("<h2 style='font-size:1.15rem;margin-top:2rem'>📋 SR / UR / 色违等档：稀缺低价清单（无模型，按价格升序）</h2>"
+            "<div class='sub'>这些高罕档位的价格与存世量拟合度不足（多贴近评级成本地板价），不给模型期望价，"
+            "只列出稀缺池内的低价卡与金标率，供人工判断。</div>"
+            "<table><thead><tr><th class='num'>#</th><th>卡牌</th><th>档位</th><th>系列</th>"
+            "<th class='num'>PSA10 存世</th><th class='num'>金标率</th><th class='num'>当前最低价</th>"
+            "<th class='num'>在售数</th><th>链接</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+
+
+def render(scored, models, top_n=100, min_ratio=1.0, scarce=False, cutoffs=None, unmodeled=None) -> str:
     rows_html = []
     for i, s in enumerate([s for s in scored if s.ratio >= min_ratio][:top_n], 1):
         r = s.row
         card = f"{html.escape(r['name'])} <span class='pill'>{html.escape(r['set_code'] or '?')} {html.escape(r['number'])}</span>"
         ratio_cls = "ratio-hi" if s.ratio >= 2 else ""
         link = f"<a href='{html.escape(r['sample_link'] or '#')}' target='_blank' rel='noopener'>listing</a>"
+        gem_rate = r["pop10"] / r["pop_total"] if r["pop_total"] else 1.0
+        gem_cell = f"{gem_rate:.0%}" + (" 💎" if gem_rate <= 0.25 else "")
         rows_html.append(
             f"<tr><td class='num'>{i}</td><td>{card}</td>"
             f"<td>{html.escape(s.tier)}</td>"
             f"<td>{html.escape(r['set_name'].replace('Pokemon Japanese ', ''))}</td>"
             f"<td class='num' data-v='{r['pop10']}'>{r['pop10']:,}</td>"
             f"<td class='num' data-v='{r['pop_total']}'>{r['pop_total']:,}</td>"
+            f"<td class='num' data-v='{gem_rate:.3f}'>{gem_cell}</td>"
             f"<td class='num' data-v='{r['min_ask']}'>¥{r['min_ask']:,}</td>"
             f"<td class='num' data-v='{s.expected:.0f}'>¥{s.expected:,.0f}</td>"
             f"<td class='num {ratio_cls}' data-v='{s.ratio:.3f}'>×{s.ratio:.2f}</td>"
@@ -61,20 +88,26 @@ def render(scored, models, top_n=100, min_ratio=1.0) -> str:
 
     return f"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PSA10 Radar — 低估卡牌推荐 {date.today()}</title><style>{CSS}</style></head><body>
-<h1>🎯 PSA10 Radar — 日文宝可梦 PSA10 低估卡牌推荐</h1>
+<title>PSA10 Radar — {'稀缺低价' if scarce else '低估卡牌'}推荐 {date.today()}</title><style>{CSS}</style></head><body>
+<h1>🎯 PSA10 Radar — 日文宝可梦 PSA10 {'稀缺低价（存世稀少 × 价格偏低）' if scarce else '低估卡牌'}推荐</h1>
 <div class="sub">生成于 {date.today()} · 数据源: GemRate 存世量 + SNKRDUNK 在售最低价 ·
-供需双因子模型：log(price) = a + b·log(PSA10存世) + c·log(总送评量)，按稀有度档分别拟合（含发行年龄因子）</div>
+三因子模型：log(price) = a + b·log(PSA10存世) + c·log(总送评量) + d·log(发行年龄)，按稀有度档分别拟合
+{('· <b>稀缺模式</b>：仅列高罕档位中 PSA10 存世低于该档数据分位数的卡（阈值：' +
+   '，'.join(f'{t} ≤ {int(v)}' for t, v in (cutoffs or {}).items()) +
+   '）；💎 = 金标率 ≤ 25%') if scarce else ''}</div>
 <table><thead><tr>
 <th class="num" data-k>#</th><th data-k>卡牌</th><th data-k>稀有度档</th><th data-k>系列</th>
-<th class="num" data-k>PSA10 存世</th><th class="num" data-k>总送评</th><th class="num" data-k>当前最低价</th>
+<th class="num" data-k>PSA10 存世</th><th class="num" data-k>总送评</th><th class="num" data-k>金标率</th><th class="num" data-k>当前最低价</th>
 <th class="num" data-k>模型期望价</th><th class="num" data-k>低估倍数</th>
 <th class="num" data-k>在售数</th><th>链接</th>
 </tr></thead><tbody>{''.join(rows_html)}</tbody></table>
+{_unmodeled_table(unmodeled)}
 <div class="note">
 <p>低估倍数 = 模型期望价 ÷ 当前最低在售价。模型用总送评量代理需求热度、PSA10 枚数代理金标供给，
 按稀有度档分别拟合（含发行年龄因子），仅在模型有解释力（R² 达标、供给系数为负）的档位输出推荐：</p>
 <ul>{''.join(model_lines)}</ul>
 <p>价格低也可能有模型看不到的原因，榜单是<b>人工判断的候选清单</b>，不构成收益预测。
 点击表头可排序。价格为 SNKRDUNK 在售最低 ask（日元），非成交价。</p>
+<p><b>稀缺性投资的两个提示</b>：① 存世少≠稀有——可能只是没人送评；优先看 💎（金标率低）的卡：送评量不小但 PSA10 难出，
+稀缺性有评级难度背书。② 现代卡供给有弹性：价格上涨会吸引更多生卡送评、推高存世量；金标率低的卡这一风险更小。</p>
 </div><script>{JS}</script></body></html>"""

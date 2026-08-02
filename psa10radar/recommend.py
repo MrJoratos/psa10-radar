@@ -91,7 +91,37 @@ def _fit_trimmed(X, y):
     return fit
 
 
-def score(rows, min_pop10=100, min_price=1000, min_listings=2):
+HIGH_RARITY_TIERS = ["Special Art Rare", "Super Rare", "Ultra Rare", "Ssr", "S", "Art Rare"]
+
+
+def scarce_cutoffs(all_cards, tiers, percentile=25):
+    """Data-driven per-tier scarcity thresholds: a card is scarce iff its
+    pop10 is below the tier's Pn computed over the FULL card database
+    (not just priced cards, avoiding selection bias). Tier distributions
+    differ by an order of magnitude (e.g. SAR P25≈770 vs UR P25≈54), so a
+    single hand-picked number would be meaningless."""
+    from collections import defaultdict
+    pops = defaultdict(list)
+    for r in all_cards:
+        if r["parallel"] in tiers and r["pop10"] > 0:
+            pops[r["parallel"]].append(r["pop10"])
+    out = {}
+    for t, xs in pops.items():
+        if len(xs) >= 20:
+            out[t] = statistics.quantiles(xs, n=100)[percentile - 1]
+    return out
+
+
+def score(rows, min_pop10=100, min_price=1000, min_listings=2, max_pop10=None,
+          scarce=False, all_cards=None, scarce_tiers=None, scarce_percentile=25):
+    """scarce mode: models are fitted on the full sample, but only HIGH-RARITY
+    cards below their tier's data-driven pop10 percentile are ranked. High-
+    rarity restriction matters: a common with low PSA10 pop is merely
+    ungraded (endless raw supply), not scarce."""
+    cutoffs = {}
+    if scarce:
+        scarce_tiers = scarce_tiers or HIGH_RARITY_TIERS
+        cutoffs = scarce_cutoffs(all_cards or rows, scarce_tiers, scarce_percentile)
     usable = [dict(r) for r in rows
               if r["pop10"] >= min_pop10 and r["pop_total"]
               and (r["min_ask"] or 0) >= min_price and r["n_listings"] >= min_listings]
@@ -99,27 +129,41 @@ def score(rows, min_pop10=100, min_price=1000, min_listings=2):
     for r in usable:
         tiers[r["parallel"] or "Base"].append(r)
 
-    models, scored = [], []
+    models, scored, unmodeled = [], [], []
     for tier, trows in sorted(tiers.items(), key=lambda kv: -len(kv[1])):
         X = [_features(r) for r in trows]
         y = [math.log(r["min_ask"]) for r in trows]
+        def collect_unmodeled():
+            if not scarce or tier not in cutoffs:
+                return
+            for r in trows:
+                if r["pop10"] <= cutoffs[tier]:
+                    unmodeled.append((tier, r))
         if len(X) < MIN_TIER_N:
             models.append(TierModel(tier, len(X), (), 0, False, f"n<{MIN_TIER_N}"))
+            collect_unmodeled()
             continue
         fit = _fit_trimmed(X, y)
         if fit is None:
             models.append(TierModel(tier, len(X), (), 0, False, "singular"))
+            collect_unmodeled()
             continue
         beta, r2 = fit
         if r2 < MIN_R2 or beta[1] >= 0:
             models.append(TierModel(tier, len(X), tuple(beta), r2, False,
                                     f"R²={r2:.2f}" if r2 < MIN_R2 else "b>=0"))
+            collect_unmodeled()
             continue
         models.append(TierModel(tier, len(X), tuple(beta), r2, True))
         for r, xi in zip(trows, X):
+            if max_pop10 is not None and r["pop10"] > max_pop10:
+                continue
+            if scarce and (tier not in cutoffs or r["pop10"] > cutoffs[tier]):
+                continue
             expected = math.exp(beta[0] + sum(b * x for b, x in zip(beta[1:], xi)))
             scored.append(Scored(row=r, tier=tier, expected=expected,
                                  ratio=expected / r["min_ask"]))
 
     scored.sort(key=lambda s: s.ratio, reverse=True)
-    return scored, models
+    unmodeled.sort(key=lambda tr: tr[1]["min_ask"])
+    return scored, models, cutoffs, unmodeled

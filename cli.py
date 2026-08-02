@@ -45,13 +45,17 @@ def cmd_crawl_pops(args):
 
 def cmd_crawl_prices(args):
     conn = db.connect(DB)
-    rows = conn.execute("""
+    tier_sql, params = "", [args.min_pop, f"-{args.refresh_days} days"]
+    if args.tiers:
+        tiers = [t.strip() for t in args.tiers.split(",")]
+        tier_sql = f" AND c.parallel IN ({','.join('?' * len(tiers))})"
+        params += tiers
+    rows = conn.execute(f"""
         SELECT c.id, c.number, c.name, c.parallel, c.pop10, s.code
         FROM cards c JOIN sets s ON s.id = c.set_id
         WHERE s.code IS NOT NULL AND c.pop10 >= ?
-          AND c.id NOT IN (SELECT card_id FROM prices WHERE fetched_at > datetime('now', ?))
-        ORDER BY c.pop10 DESC LIMIT ?""",
-        (args.min_pop, f"-{args.refresh_days} days", args.limit)).fetchall()
+          AND c.id NOT IN (SELECT card_id FROM prices WHERE fetched_at > datetime('now', ?)){tier_sql}
+        ORDER BY c.pop10 DESC LIMIT ?""", params + [args.limit]).fetchall()
     print(f"fetching PSA10 quotes for {len(rows)} cards (min_pop={args.min_pop})")
     hit = 0
     for i, r in enumerate(rows, 1):
@@ -71,10 +75,23 @@ def cmd_crawl_prices(args):
 def cmd_report(args):
     conn = db.connect(DB)
     rows = [dict(r) for r in db.latest_prices(conn) if r["min_ask"]]
-    scored, models = recommend.score(rows, min_pop10=args.min_pop,
-                                     min_price=args.min_price, min_listings=args.min_listings)
-    out = ROOT / "reports" / f"psa10-radar-{__import__('datetime').date.today()}.html"
-    out.write_text(report.render(scored, models, top_n=args.top, min_ratio=args.min_ratio),
+    all_cards = [dict(r) for r in conn.execute(
+        "SELECT c.parallel, c.pop10 FROM cards c JOIN sets s ON s.id=c.set_id WHERE s.code IS NOT NULL")]
+    tiers = [t.strip() for t in args.tiers.split(",")] if args.tiers else None
+    min_pop = args.min_pop if args.min_pop is not None else (10 if args.scarce else 50)
+    scored, models, cutoffs, unmodeled = recommend.score(
+        rows, min_pop10=min_pop, min_price=args.min_price,
+        min_listings=args.min_listings, max_pop10=args.max_pop,
+        scarce=args.scarce, all_cards=all_cards, scarce_tiers=tiers,
+        scarce_percentile=args.scarce_pct)
+    if cutoffs:
+        print("  数据驱动的稀缺阈值 (P%d):" % args.scarce_pct,
+              {t: int(v) for t, v in cutoffs.items()})
+    suffix = "-scarce" if (args.scarce or args.max_pop) else ""
+    out = ROOT / "reports" / f"psa10-radar{suffix}-{__import__('datetime').date.today()}.html"
+    out.write_text(report.render(scored, models, top_n=args.top, min_ratio=args.min_ratio,
+                                 scarce=args.scarce or bool(args.max_pop), cutoffs=cutoffs,
+                                 unmodeled=unmodeled),
                    encoding="utf-8")
     for m in models:
         state = (f"log(p)={m.beta[0]:.2f}{m.beta[1]:+.3f}·log(pop10){m.beta[2]:+.3f}·log(total){m.beta[3]:+.3f}·log(age) R²={m.r2:.2f}"
@@ -100,10 +117,18 @@ def main():
     p.add_argument("--min-pop", type=int, default=50, help="只查 PSA10 存世 ≥ N 的卡")
     p.add_argument("--limit", type=int, default=500)
     p.add_argument("--refresh-days", type=int, default=3, help="N 天内查过的卡跳过")
+    p.add_argument("--tiers", type=str, default=None, help="逗号分隔，只抓这些档位")
     p.set_defaults(func=cmd_crawl_prices)
 
     p = sub.add_parser("report", help="估值排名并生成 HTML 报告")
-    p.add_argument("--min-pop", type=int, default=50)
+    p.add_argument("--scarce", action="store_true",
+                   help="稀缺模式：只列高罕档位中 pop10 低于该档数据分位数的卡")
+    p.add_argument("--scarce-pct", type=int, default=25, help="稀缺分位数（默认 P25）")
+    p.add_argument("--tiers", type=str, default=None,
+                   help='逗号分隔的高罕档位（默认 "Special Art Rare,Super Rare,Ultra Rare,Ssr,S,Art Rare"）')
+    p.add_argument("--max-pop", type=int, default=None,
+                   help="手动上限（一般用 --scarce 的数据驱动阈值即可）")
+    p.add_argument("--min-pop", type=int, default=None, help="默认 50；--scarce 时默认 10")
     p.add_argument("--min-price", type=int, default=1500)
     p.add_argument("--min-listings", type=int, default=2)
     p.add_argument("--min-ratio", type=float, default=1.0)
