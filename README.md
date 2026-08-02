@@ -16,7 +16,7 @@
 
 1. **Population** — [GemRate](https://www.gemrate.com) mirrors the PSA Population Report (the PSA site itself is login-walled). A Playwright crawler enumerates every *Pokemon Japanese* set by year and extracts per-card data embedded in the pages: card number, name, parallel, PSA10 count (`gems`), and the full grade histogram.
 2. **Prices** — [SNKRDUNK](https://snkrdunk.com) (Japan's largest graded-card marketplace) exposes a public search API. Listing titles carry `[<SET-CODE> <NUM>/<TOTAL>]` (e.g. `[SV5K 095/071]`), so `"<set_code> <number> psa10"` plus strict title verification pins down one exact card — no JP/EN name translation needed. Parallels (Base vs mirror vs Master Ball mirror) are discriminated via Japanese title markers, since the same card number can differ 10× in price across parallels.
-3. **Model** — across the collected universe, price vs. PSA10 population follows a rough power law. We fit `log(price) = a + b·log(pop10)` with outlier-trimmed least squares; a card's **undervaluation ratio** = model-expected price ÷ actual lowest ask. Ratios far above 1 mean "priced well below what this scarcity tier normally commands".
+3. **Model** — across the collected universe, price vs. PSA10 population follows a rough power law. We fit `log(price) = a + b·log(pop10) + c·log(pop_total) + d·log(1+age)` per rarity tier with outlier-trimmed least squares (pop_total proxies demand, age absorbs era premium); a card's **undervaluation ratio** = model-expected price ÷ actual lowest ask. Ratios far above 1 mean "priced well below what this scarcity tier normally commands".
 4. **Report** — a self-contained sortable HTML table: population, current ask, expected price, ratio, listing count, direct marketplace links.
 
 ## Usage

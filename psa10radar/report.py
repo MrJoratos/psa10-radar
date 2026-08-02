@@ -55,7 +55,7 @@ def render(scored, models, top_n=100, min_ratio=1.0) -> str:
 
     model_lines = []
     for m in models:
-        state = (f"log(price) = {m.a:.2f} {m.b:+.3f}·log(pop10) {m.c:+.3f}·log(popTotal), R²={m.r2:.2f}"
+        state = (f"log(price) = {m.beta[0]:.2f} {m.beta[1]:+.3f}·log(pop10) {m.beta[2]:+.3f}·log(popTotal) {m.beta[3]:+.3f}·log(age), R²={m.r2:.2f}"
                  if m.used else f"未启用（{m.reason}）")
         model_lines.append(f"<li><b>{html.escape(m.tier)}</b> (n={m.n}): {state}</li>")
 
@@ -64,7 +64,7 @@ def render(scored, models, top_n=100, min_ratio=1.0) -> str:
 <title>PSA10 Radar — 低估卡牌推荐 {date.today()}</title><style>{CSS}</style></head><body>
 <h1>🎯 PSA10 Radar — 日文宝可梦 PSA10 低估卡牌推荐</h1>
 <div class="sub">生成于 {date.today()} · 数据源: GemRate 存世量 + SNKRDUNK 在售最低价 ·
-供需双因子模型：log(price) = a + b·log(PSA10存世) + c·log(总送评量)，按稀有度档分别拟合</div>
+供需双因子模型：log(price) = a + b·log(PSA10存世) + c·log(总送评量)，按稀有度档分别拟合（含发行年龄因子）</div>
 <table><thead><tr>
 <th class="num" data-k>#</th><th data-k>卡牌</th><th data-k>稀有度档</th><th data-k>系列</th>
 <th class="num" data-k>PSA10 存世</th><th class="num" data-k>总送评</th><th class="num" data-k>当前最低价</th>
@@ -73,7 +73,7 @@ def render(scored, models, top_n=100, min_ratio=1.0) -> str:
 </tr></thead><tbody>{''.join(rows_html)}</tbody></table>
 <div class="note">
 <p>低估倍数 = 模型期望价 ÷ 当前最低在售价。模型用总送评量代理需求热度、PSA10 枚数代理金标供给，
-按稀有度档分别拟合，仅在模型有解释力（R² 达标、供给系数为负）的档位输出推荐：</p>
+按稀有度档分别拟合（含发行年龄因子），仅在模型有解释力（R² 达标、供给系数为负）的档位输出推荐：</p>
 <ul>{''.join(model_lines)}</ul>
 <p>价格低也可能有模型看不到的原因，榜单是<b>人工判断的候选清单</b>，不构成收益预测。
 点击表头可排序。价格为 SNKRDUNK 在售最低 ask（日元），非成交价。</p>

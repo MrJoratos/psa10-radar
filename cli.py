@@ -77,7 +77,7 @@ def cmd_report(args):
     out.write_text(report.render(scored, models, top_n=args.top, min_ratio=args.min_ratio),
                    encoding="utf-8")
     for m in models:
-        state = (f"log(p)={m.a:.2f}{m.b:+.3f}·log(pop10){m.c:+.3f}·log(total) R²={m.r2:.2f}"
+        state = (f"log(p)={m.beta[0]:.2f}{m.beta[1]:+.3f}·log(pop10){m.beta[2]:+.3f}·log(total){m.beta[3]:+.3f}·log(age) R²={m.r2:.2f}"
                  if m.used else f"skipped ({m.reason})")
         print(f"  tier {m.tier:30} n={m.n:<4} {state}")
     for s in scored[:args.top_stdout]:
