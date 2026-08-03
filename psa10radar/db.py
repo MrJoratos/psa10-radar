@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS prices (
     sold_last_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_prices_card ON prices(card_id, fetched_at);
+CREATE TABLE IF NOT EXISTS trades (
+    card_id INTEGER NOT NULL REFERENCES cards(id),
+    price INTEGER NOT NULL,
+    sold_at TEXT NOT NULL,
+    UNIQUE (card_id, sold_at, price)
+);
+CREATE INDEX IF NOT EXISTS idx_trades_card ON trades(card_id, sold_at);
 """
 
 
@@ -83,6 +90,13 @@ def insert_price(conn, card_id, min_ask, median_ask, n_listings, sample_title, s
     conn.execute(
         "INSERT INTO prices (card_id, min_ask, median_ask, n_listings, sample_title, sample_link) VALUES (?,?,?,?,?,?)",
         (card_id, min_ask, median_ask, n_listings, sample_title, sample_link))
+    conn.commit()
+
+
+def insert_trades(conn, card_id, trades):
+    conn.executemany(
+        "INSERT OR IGNORE INTO trades (card_id, price, sold_at) VALUES (?,?,?)",
+        [(card_id, p, at) for p, at in trades])
     conn.commit()
 
 

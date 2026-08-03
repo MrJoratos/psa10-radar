@@ -75,11 +75,11 @@ def cmd_crawl_prices(args):
 def cmd_crawl_sales(args):
     conn = db.connect(DB)
     rows = conn.execute("""
-        SELECT p.id AS price_id, p.sample_link, c.pop10, s.code, c.number, c.name
+        SELECT p.id AS price_id, p.card_id, p.sample_link, c.pop10, s.code, c.number, c.name
         FROM prices p JOIN cards c ON c.id = p.card_id JOIN sets s ON s.id = c.set_id
         WHERE p.id IN (SELECT max(id) FROM prices GROUP BY card_id)
-          AND p.sample_link IS NOT NULL AND p.sold_median_90d IS NULL
-          AND c.pop10 >= ? ORDER BY c.pop10 DESC LIMIT ?""",
+          AND p.sample_link IS NOT NULL
+          AND c.pop10 >= ? ORDER BY (p.sold_median_90d IS NOT NULL), c.pop10 DESC LIMIT ?""",
         (args.min_pop, args.limit)).fetchall()
     print(f"fetching sold histories for {len(rows)} cards")
     hit = 0
@@ -91,6 +91,8 @@ def cmd_crawl_sales(args):
             continue
         if h:
             db.update_sales(conn, r["price_id"], h)
+            if h.get("trades"):
+                db.insert_trades(conn, r["card_id"], h["trades"])
             if h.get("sold_median_90d"):
                 hit += 1
         if i % 40 == 0:
@@ -125,6 +127,9 @@ def cmd_export(args):
             "sold90": s90, "sold90N": r["sold_n_90d"], "sold30": s30,
             "trendPct": trend, "lastSold": r["sold_last_at"],
             "catalogId": r["catalog_id"], "img": r["image_url"], "link": r["sample_link"],
+            "series": [[t["sold_at"][:10], t["price"]] for t in conn.execute(
+                "SELECT sold_at, price FROM trades WHERE card_id=? ORDER BY sold_at DESC LIMIT 60",
+                (r["card_id"],))][::-1] or None,
         })
     (out_dir / "cards.json").write_text(json.dumps(cards, ensure_ascii=False), encoding="utf-8")
 
