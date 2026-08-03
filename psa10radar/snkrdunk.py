@@ -134,7 +134,7 @@ def sold_history(listing_link: str) -> dict | None:
     hist = _throttled_get(f"https://snkrdunk.com/v3/products/{pcid}/trading-history?range=all")
     catalog_id = pcid
     now = datetime.now(timezone.utc)
-    sold_30, sold_90 = [], []
+    sold_30, sold_90, trades = [], [], []
     last = None
     for t in hist.get("trades") or []:
         if t.get("title") != "PSA10" or not t.get("price"):
@@ -143,16 +143,18 @@ def sold_history(listing_link: str) -> dict | None:
             at = datetime.fromisoformat(t["soldAt"].replace("Z", "+00:00"))
         except Exception:
             continue
+        trades.append((t["price"], at.isoformat()))
         last = max(last, at) if last else at
         age = now - at
         if age <= timedelta(days=90):
             sold_90.append(t["price"])
             if age <= timedelta(days=30):
                 sold_30.append(t["price"])
-    if not sold_90:
-        return {"catalog_id": catalog_id}
+    if not sold_90 and not trades:
+        return {"catalog_id": catalog_id, "trades": []}
     return {
         "catalog_id": catalog_id,
+        "trades": trades,
         "sold_median_90d": int(statistics.median(sold_90)),
         "sold_n_90d": len(sold_90),
         "sold_median_30d": int(statistics.median(sold_30)) if sold_30 else None,
