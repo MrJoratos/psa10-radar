@@ -8,6 +8,7 @@ without any JP/EN name translation.
 import re
 import statistics
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import requests
@@ -110,4 +111,51 @@ def psa10_quote(set_code: str, number: str, parallel: str = "Base") -> dict | No
         "n_listings": len(asks),
         "sample_title": sample.get("title"),
         "sample_link": sample.get("link"),
+        "image_url": sample.get("imageUrl"),
+    }
+
+
+APPAREL_ID_RE = re.compile(r"/apparels/(\d+)/")
+
+
+def sold_history(listing_link: str) -> dict | None:
+    """Real PSA10 sold-price stats for the card behind a verified listing.
+
+    Chain: listing URL -> apparel -> productCatalogId -> trading-history.
+    Sold prices beat asks: asks include troll under/overcuts that never trade.
+    """
+    m = APPAREL_ID_RE.search(listing_link or "")
+    if not m:
+        return None
+    ap = _throttled_get(f"https://snkrdunk.com/v1/apparels/{m.group(1)}")
+    pcid = ap.get("productCatalogId")
+    if not pcid:
+        return None
+    hist = _throttled_get(f"https://snkrdunk.com/v3/products/{pcid}/trading-history?range=all")
+    catalog_id = pcid
+    now = datetime.now(timezone.utc)
+    sold_30, sold_90 = [], []
+    last = None
+    for t in hist.get("trades") or []:
+        if t.get("title") != "PSA10" or not t.get("price"):
+            continue
+        try:
+            at = datetime.fromisoformat(t["soldAt"].replace("Z", "+00:00"))
+        except Exception:
+            continue
+        last = max(last, at) if last else at
+        age = now - at
+        if age <= timedelta(days=90):
+            sold_90.append(t["price"])
+            if age <= timedelta(days=30):
+                sold_30.append(t["price"])
+    if not sold_90:
+        return {"catalog_id": catalog_id}
+    return {
+        "catalog_id": catalog_id,
+        "sold_median_90d": int(statistics.median(sold_90)),
+        "sold_n_90d": len(sold_90),
+        "sold_median_30d": int(statistics.median(sold_30)) if sold_30 else None,
+        "sold_n_30d": len(sold_30),
+        "sold_last_at": last.isoformat() if last else None,
     }

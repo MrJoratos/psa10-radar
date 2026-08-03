@@ -72,6 +72,86 @@ def cmd_crawl_prices(args):
     print(f"done: {hit}/{len(rows)} cards have live PSA10 asks")
 
 
+def cmd_crawl_sales(args):
+    conn = db.connect(DB)
+    rows = conn.execute("""
+        SELECT p.id AS price_id, p.sample_link, c.pop10, s.code, c.number, c.name
+        FROM prices p JOIN cards c ON c.id = p.card_id JOIN sets s ON s.id = c.set_id
+        WHERE p.id IN (SELECT max(id) FROM prices GROUP BY card_id)
+          AND p.sample_link IS NOT NULL AND p.sold_median_90d IS NULL
+          AND c.pop10 >= ? ORDER BY c.pop10 DESC LIMIT ?""",
+        (args.min_pop, args.limit)).fetchall()
+    print(f"fetching sold histories for {len(rows)} cards")
+    hit = 0
+    for i, r in enumerate(rows, 1):
+        try:
+            h = snkrdunk.sold_history(r["sample_link"])
+        except Exception as e:
+            print(f"  [{i}] error: {e}")
+            continue
+        if h:
+            db.update_sales(conn, r["price_id"], h)
+            if h.get("sold_median_90d"):
+                hit += 1
+        if i % 40 == 0:
+            print(f"  {i}/{len(rows)} ({hit} with sales)", flush=True)
+    print(f"done: {hit}/{len(rows)} cards have 90d PSA10 sales")
+
+
+def cmd_export(args):
+    import json
+    conn = db.connect(DB)
+    rows = [dict(r) for r in db.latest_prices(conn)]
+    all_cards = [dict(r) for r in conn.execute(
+        "SELECT c.parallel, c.pop10, c.name, c.pop_total, s.code AS set_code FROM cards c JOIN sets s ON s.id=c.set_id WHERE s.code IS NOT NULL")]
+    char_pop = recommend.char_popularity(all_cards)
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cards = []
+    for r in rows:
+        if not (r["min_ask"] or r["sold_median_90d"]):
+            continue
+        tier = recommend.tier_of(r)
+        s90, s30 = r["sold_median_90d"], r["sold_median_30d"]
+        trend = round((s30 - s90) / s90 * 100, 1) if s30 and s90 else None
+        cards.append({
+            "id": r["card_id"], "set": r["set_name"].replace("Pokemon Japanese ", ""),
+            "code": r["set_code"], "num": r["number"], "name": r["name"],
+            "tier": tier, "year": r["year"],
+            "pop10": r["pop10"], "popTotal": r["pop_total"],
+            "gemRate": round(r["pop10"] / r["pop_total"], 3) if r["pop_total"] else None,
+            "charPop": char_pop.get(recommend.char_key(r["name"]), 0),
+            "ask": r["min_ask"], "askN": r["n_listings"],
+            "sold90": s90, "sold90N": r["sold_n_90d"], "sold30": s30,
+            "trendPct": trend, "lastSold": r["sold_last_at"],
+            "catalogId": r["catalog_id"], "img": r["image_url"], "link": r["sample_link"],
+        })
+    (out_dir / "cards.json").write_text(json.dumps(cards, ensure_ascii=False), encoding="utf-8")
+
+    with_sales = [c for c in cards if c["sold90"] and c["sold90N"] >= 3]
+    boards = {
+        "generated": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+        "gainers": sorted([c for c in with_sales if c["trendPct"] is not None],
+                          key=lambda c: -c["trendPct"])[:50],
+        "losers": sorted([c for c in with_sales if c["trendPct"] is not None],
+                         key=lambda c: c["trendPct"])[:50],
+        "mostTraded": sorted(with_sales, key=lambda c: -(c["sold90N"] or 0))[:50],
+        "topValue": sorted(with_sales, key=lambda c: -(c["sold90"] or 0))[:50],
+    }
+    try:
+        scored, models, cutoffs, unmodeled = recommend.score(
+            rows, min_pop10=10, min_listings=2, scarce=True, all_cards=all_cards)
+        idx = {c["id"]: c for c in cards}
+        boards["scarceValue"] = [
+            {**idx[s.row["card_id"]], "expected": round(s.expected), "ratio": round(s.ratio, 2)}
+            for s in scored[:50] if s.row["card_id"] in idx]
+        boards["scarceList"] = [idx[r["card_id"]] for _, r in unmodeled[:80] if r["card_id"] in idx]
+    except Exception as e:
+        print("screener skipped:", e)
+    (out_dir / "boards.json").write_text(json.dumps(boards, ensure_ascii=False), encoding="utf-8")
+    print(f"exported {len(cards)} cards ({len(with_sales)} with sales) -> {out_dir}")
+
+
 def cmd_report(args):
     conn = db.connect(DB)
     rows = [dict(r) for r in db.latest_prices(conn) if r["min_ask"]]
@@ -119,6 +199,15 @@ def main():
     p.add_argument("--refresh-days", type=int, default=3, help="N 天内查过的卡跳过")
     p.add_argument("--tiers", type=str, default=None, help="逗号分隔，只抓这些档位")
     p.set_defaults(func=cmd_crawl_prices)
+
+    p = sub.add_parser("crawl-sales", help="抓取 PSA10 真实成交历史（中位价/笔数/趋势）")
+    p.add_argument("--min-pop", type=int, default=10)
+    p.add_argument("--limit", type=int, default=800)
+    p.set_defaults(func=cmd_crawl_sales)
+
+    p = sub.add_parser("export", help="导出静态行情 JSON 包（App 数据源）")
+    p.add_argument("--out", type=str, default="export")
+    p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("report", help="估值排名并生成 HTML 报告")
     p.add_argument("--scarce", action="store_true",

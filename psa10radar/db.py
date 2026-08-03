@@ -30,7 +30,12 @@ CREATE TABLE IF NOT EXISTS prices (
     median_ask INTEGER,
     n_listings INTEGER NOT NULL,
     sample_title TEXT,
-    sample_link TEXT
+    sample_link TEXT,
+    sold_median_90d INTEGER,
+    sold_n_90d INTEGER,
+    sold_median_30d INTEGER,
+    sold_n_30d INTEGER,
+    sold_last_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_prices_card ON prices(card_id, fetched_at);
 """
@@ -40,6 +45,14 @@ def connect(path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(prices)")}
+    for col, typ in [("sold_median_90d", "INTEGER"), ("sold_n_90d", "INTEGER"),
+                     ("sold_median_30d", "INTEGER"), ("sold_n_30d", "INTEGER"),
+                     ("sold_last_at", "TEXT"), ("catalog_id", "INTEGER"),
+                     ("image_url", "TEXT")]:
+        if col not in have:
+            conn.execute(f"ALTER TABLE prices ADD COLUMN {col} {typ}")
+    conn.commit()
     return conn
 
 
@@ -73,12 +86,22 @@ def insert_price(conn, card_id, min_ask, median_ask, n_listings, sample_title, s
     conn.commit()
 
 
+def update_sales(conn, price_id, h):
+    conn.execute("""UPDATE prices SET catalog_id=?, sold_median_90d=?, sold_n_90d=?,
+        sold_median_30d=?, sold_n_30d=?, sold_last_at=? WHERE id=?""",
+        (h.get("catalog_id"), h.get("sold_median_90d"), h.get("sold_n_90d"),
+         h.get("sold_median_30d"), h.get("sold_n_30d"), h.get("sold_last_at"), price_id))
+    conn.commit()
+
+
 def latest_prices(conn):
     """card joined with its most recent price row."""
     return conn.execute("""
         SELECT c.id AS card_id, s.name AS set_name, s.code AS set_code, s.year,
                c.number, c.name, c.parallel, c.pop10, c.pop9, c.pop_total,
-               p.min_ask, p.median_ask, p.n_listings, p.sample_title, p.sample_link, p.fetched_at
+               p.min_ask, p.median_ask, p.n_listings, p.sample_title, p.sample_link, p.fetched_at,
+               p.sold_median_90d, p.sold_n_90d, p.sold_median_30d, p.sold_n_30d, p.sold_last_at,
+               p.catalog_id, p.image_url, p.id AS price_id
         FROM cards c
         JOIN sets s ON s.id = c.set_id
         JOIN prices p ON p.card_id = c.id
